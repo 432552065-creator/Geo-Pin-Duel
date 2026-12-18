@@ -1,0 +1,2236 @@
+<!DOCTYPE html>
+<html lang="ja" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GeoPin Duel — Mapillary 360°＆Leaflet ロケーション距離バトル</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.umd.js" crossorigin=""></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans JP', 'sans-serif'],
+          },
+          colors: {
+            surface: {
+              950: '#070b14',
+              900: '#0d1424',
+              850: '#131d33',
+              800: '#192642',
+              700: '#24355a',
+            },
+            accent: {
+              400: '#38bdf8',
+              500: '#0ea5e9',
+              600: '#0284c7',
+            },
+            flash: {
+              400: '#fbbf24',
+              500: '#f59e0b',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #070b14;
+      color: #f1f5f9;
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0d1424;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #24355a;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334b7d;
+    }
+
+    /* Pinch & two-finger drag optimization for 360° viewport and world map */
+    #pano-stage,
+    #gsv-container,
+    #pano-canvas,
+    #guess-map {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    #pano-stage {
+      cursor: grab;
+      position: relative;
+      overflow: hidden;
+    }
+    /* Leaflet dark map tuning & smooth pinch/tap support */
+    .leaflet-container {
+      background: #0b1322 !important;
+      font-family: 'Inter', 'Noto Sans JP', sans-serif !important;
+      touch-action: none !important;
+    }
+    .leaflet-tile-pane {
+      filter: brightness(0.92) contrast(1.04) saturate(0.95);
+    }
+
+    /* Dockable map drawer transitions */
+    .map-dock-panel {
+      transition: width 0.22s ease, height 0.22s ease, opacity 0.2s ease, transform 0.22s ease;
+    }
+
+    @keyframes pulseFlash {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.45); }
+      50% { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0); }
+    }
+    .flash-glow {
+      animation: pulseFlash 2s infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-surface-950 text-slate-100 flex flex-col">
+
+  <!-- Toast / Status Notification Banner (replaces alert/confirm) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-3 sm:px-0"></div>
+
+  <!-- Top Global Navigation Bar -->
+  <header class="sticky top-0 z-40 bg-surface-900/95 backdrop-blur border-b border-surface-700/80 px-3 sm:px-6 py-2.5">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-3">
+        <button id="btn-home-logo" type="button" class="flex items-center gap-2.5 text-left group focus:outline-none">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-accent-400 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20 group-hover:scale-105 transition-transform">
+            <!-- Globe SVG -->
+            <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="10"></circle>
+              <path d="M2 12h20"></path>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold tracking-tight text-base sm:text-lg text-white">GeoPin Duel</span>
+              <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Mapillary 360° • 無料</span>
+            </div>
+            <p class="text-[11px] text-slate-400 hidden sm:block">APIキー＆課金不要・Mapillary 360°＆Leaflet世界地図ピン勝負</p>
+          </div>
+        </button>
+      </div>
+
+      <!-- Right Header Status / Quick Controls -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- Flash Points Badge -->
+        <div id="header-flash-badge" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-bold flash-glow" title="経過時間30%未満の解答で+1獲得。1ポイントでヒント1回無料！">
+          <svg class="w-4 h-4 text-amber-400 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+            <path d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z"/>
+          </svg>
+          <span>フラッシュPT: <strong id="header-flash-count">0</strong></span>
+        </div>
+
+        <!-- Cumulative Distance Badge -->
+        <div id="header-dist-badge" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-800 border border-surface-700 text-xs">
+          <span class="text-slate-400">累計距離:</span>
+          <strong id="header-cum-dist" class="text-accent-400 font-bold tabular-nums">0 km</strong>
+        </div>
+
+        <!-- API Key Modal Trigger -->
+        <button id="btn-open-api-modal" type="button" class="px-3 py-1.5 rounded-xl bg-surface-800 hover:bg-surface-700 border border-surface-700 text-xs font-semibold text-slate-200 transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/>
+          </svg>
+          <span id="api-status-label">Mapillaryトークン設定</span>
+        </button>
+
+        <button id="btn-back-lobby" type="button" class="hidden px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-semibold transition">
+          退出
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="flex-1 flex flex-col">
+
+    <!-- ========================================================= -->
+    <!-- VIEW 1: LOBBY & SETUP SCREEN                             -->
+    <!-- ========================================================= -->
+    <section id="view-setup" class="max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-6">
+      <!-- Free Mapillary & Leaflet Notice Banner -->
+      <div id="gmaps-setup-banner" class="rounded-2xl bg-emerald-950/40 border border-emerald-500/35 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-start sm:items-center gap-2.5">
+          <span class="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-bold shrink-0">完全無料・課金なし</span>
+          <p class="text-slate-200 leading-relaxed">
+            <strong>Google Maps APIキーや課金は不要</strong>です。世界地図は <strong>Leaflet + OpenStreetMap / CARTO</strong>、360°ストリートビューは <strong>Mapillary JS + Mapillary Graph API v4</strong> を使用します（未設定・オフライン時は内蔵360°ビューで即プレイ可能）。
+          </p>
+        </div>
+        <button id="btn-banner-api-key" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shrink-0 transition">
+          Mapillaryトークン設定
+        </button>
+      </div>
+
+      <!-- Hero Banner -->
+      <div class="rounded-2xl bg-gradient-to-r from-surface-900 via-surface-850 to-surface-900 border border-surface-700/80 p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 shadow-xl">
+        <div class="space-y-2 max-w-2xl">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">
+            <span>FreeGuessr着想の軽量・高速設計</span>
+            <span>•</span>
+            <span>ピンチズーム対応 360°＆世界地図</span>
+          </div>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            写真と360°ストリートビューから場所を推理せよ
+          </h1>
+          <p class="text-sm text-slate-300 leading-relaxed">
+            プラクティスまたは最大4人のカスタムロビーで対戦。全ラウンドの<strong>距離誤差の合計が最も少ないプレイヤーが優勝</strong>です。
+            経過時間30%未満の解答で<strong>フラッシュポイント</strong>を獲得し、非公開ヒント（1回ごとに今ラウンド距離×1.2倍、ポイント消費で無料）を戦略的に活用しましょう。
+          </p>
+        </div>
+
+        <!-- Quick Rules Summary -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 shrink-0">
+          <div class="rounded-xl bg-surface-950/80 border border-surface-700/70 p-3">
+            <div class="text-[11px] text-slate-400">勝敗条件</div>
+            <div class="text-sm font-bold text-emerald-400 mt-0.5">累計誤差 最小</div>
+          </div>
+          <div class="rounded-xl bg-surface-950/80 border border-surface-700/70 p-3">
+            <div class="text-[11px] text-slate-400">非公開ヒント</div>
+            <div class="text-sm font-bold text-sky-400 mt-0.5">説明→大陸→国 (×1.2)</div>
+          </div>
+          <div class="rounded-xl bg-surface-950/80 border border-surface-700/70 p-3">
+            <div class="text-[11px] text-slate-400">フラッシュPT</div>
+            <div class="text-sm font-bold text-amber-400 mt-0.5">時間30%未満で+1</div>
+          </div>
+          <div class="rounded-xl bg-surface-950/80 border border-surface-700/70 p-3">
+            <div class="text-[11px] text-slate-400">カスタム対戦</div>
+            <div class="text-sm font-bold text-purple-400 mt-0.5">8桁コード・最大4人</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Setup Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Left Column: Mode, Topic, Difficulty, Rounds, Timer (7 cols) -->
+        <div class="lg:col-span-7 space-y-5">
+
+          <!-- Player Name & Mode Tabs -->
+          <div class="rounded-2xl bg-surface-900 border border-surface-700/80 p-4 sm:p-6 space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base sm:text-lg font-bold text-white">1. モード＆プレイヤー設定</h2>
+                <p class="text-xs text-slate-400">プラクティスか、8桁パスコードを使ったカスタムロビーを選択</p>
+              </div>
+              <div class="w-full sm:w-56">
+                <label for="input-player-name" class="block text-[11px] font-semibold text-slate-400 mb-1">あなたの表示名</label>
+                <input id="input-player-name" type="text" maxlength="16" value="Explorer_JP" class="w-full px-3 py-2 rounded-xl bg-surface-950 border border-surface-700 text-sm text-white focus:outline-none focus:border-accent-400" placeholder="名前を入力" />
+              </div>
+            </div>
+
+            <!-- Mode Selector -->
+            <div class="grid grid-cols-2 gap-3">
+              <button id="mode-btn-practice" type="button" class="mode-tab p-4 rounded-xl border-2 border-accent-500 bg-accent-500/10 text-left transition flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-sm sm:text-base text-white">プラクティス</span>
+                  <span class="text-xs px-2 py-0.5 rounded-full bg-accent-500/20 text-accent-300 font-semibold">ソロ練習</span>
+                </div>
+                <p class="text-xs text-slate-300">自分のペースで地図感覚と360°風景の読み方を磨けます。</p>
+              </button>
+
+              <button id="mode-btn-lobby" type="button" class="mode-tab p-4 rounded-xl border-2 border-surface-700 bg-surface-850/70 hover:border-surface-600 text-left transition flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-sm sm:text-base text-white">カスタムロビー</span>
+                  <span class="text-xs px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-semibold">最大4人</span>
+                </div>
+                <p class="text-xs text-slate-300">8桁パスコードで共有・別タブ同期。4人未満でもすぐ開始可能！</p>
+              </button>
+            </div>
+
+            <!-- Custom Lobby Panel (Hidden in Practice Mode) -->
+            <div id="custom-lobby-panel" class="hidden rounded-xl bg-surface-950/90 border border-purple-500/30 p-4 space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-800">
+                <div>
+                  <div class="text-xs font-semibold text-purple-300 uppercase tracking-wider">8桁パスコード</div>
+                  <div class="flex items-center gap-2 mt-1">
+                    <input id="lobby-passcode-input" type="text" maxlength="8" inputmode="numeric" pattern="\d{8}" class="w-40 px-3 py-2 rounded-xl bg-surface-900 border border-purple-500/40 font-mono text-lg font-extrabold tracking-[0.2em] text-amber-300 focus:outline-none focus:border-amber-400" value="48291037" />
+                    <button id="btn-gen-code" type="button" class="px-3 py-2 rounded-xl bg-surface-800 hover:bg-surface-700 border border-surface-700 text-xs font-semibold text-slate-200 transition">
+                      新規発行
+                    </button>
+                    <button id="btn-copy-code" type="button" class="px-3 py-2 rounded-xl bg-surface-800 hover:bg-surface-700 border border-surface-700 text-xs font-semibold text-sky-300 transition">
+                      コピー
+                    </button>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button id="btn-join-code" type="button" class="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs font-bold text-white transition shadow">
+                    このコードに参加/同期
+                  </button>
+                  <button id="btn-add-bot" type="button" class="px-3 py-2 rounded-xl bg-surface-800 hover:bg-surface-700 border border-surface-700 text-xs font-semibold text-emerald-300 transition">
+                    + 対戦相手を追加
+                  </button>
+                </div>
+              </div>
+
+              <!-- Lobby Member List (Up to 4 players) -->
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <span class="text-xs font-semibold text-slate-300">ロビーメンバー (<span id="lobby-member-count">1</span> / 4人)</span>
+                  <span class="text-[11px] text-slate-400">同一ブラウザの別タブでも同じ8桁コードで参加可能</span>
+                </div>
+                <div id="lobby-members-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+              </div>
+
+              <!-- Start with Current Members CTA -->
+              <div class="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p class="text-xs text-slate-400">※ 4人揃わなくても「このメンバーで始める」からすぐにマルチプレイを開始できます。</p>
+                <button id="btn-start-with-members" type="button" class="px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/25 transition shrink-0">
+                  このメンバーで始める →
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Topic & Difficulty Selection -->
+          <div class="rounded-2xl bg-surface-900 border border-surface-700/80 p-4 sm:p-6 space-y-5">
+            <div>
+              <h2 class="text-base sm:text-lg font-bold text-white">2. 出題マップ（トピック）＆ 難易度</h2>
+              <p class="text-xs text-slate-400">有名な場所・世界遺産・首都・自然絶景・都市交通から、地理ガチ勢向けの難問まで出題プールを選択</p>
+            </div>
+
+            <!-- Topic Cards -->
+            <div id="topic-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <!-- Populated via JS -->
+            </div>
+
+            <!-- Difficulty Filter -->
+            <div class="pt-2 border-t border-surface-800">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold text-slate-300">難易度フィルター</span>
+                <span id="available-pool-count" class="text-xs text-accent-400 font-semibold">対象ロケーション: 0件</span>
+              </div>
+              <div id="difficulty-pills" class="flex flex-wrap gap-2">
+                <button type="button" data-diff="ALL" class="diff-pill px-3 py-1.5 rounded-xl text-xs font-bold bg-accent-500 text-slate-950 transition">すべて</button>
+                <button type="button" data-diff="EASY" class="diff-pill px-3 py-1.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 hover:bg-surface-700 border border-surface-700 transition">簡単 (Easy)</button>
+                <button type="button" data-diff="MEDIUM" class="diff-pill px-3 py-1.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 hover:bg-surface-700 border border-surface-700 transition">中級 (Medium)</button>
+                <button type="button" data-diff="HARD" class="diff-pill px-3 py-1.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 hover:bg-surface-700 border border-surface-700 transition">上級 (Hard)</button>
+                <button type="button" data-diff="HARDCORE" class="diff-pill px-3 py-1.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 hover:bg-surface-700 border border-surface-700 transition">地理ガチ勢 (Hardcore)</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Rounds & Time Limit Configuration -->
+          <div class="rounded-2xl bg-surface-900 border border-surface-700/80 p-4 sm:p-6 space-y-5">
+            <div>
+              <h2 class="text-base sm:text-lg font-bold text-white">3. ラウンド数 ＆ 制限時間設定</h2>
+              <p class="text-xs text-slate-400">制限時間は 15秒 / 30秒 / 1分 / 3分 / 5分 から選択可能</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <!-- Rounds Selector -->
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-2">ラウンド数</label>
+                <div class="grid grid-cols-4 gap-2" id="rounds-selector">
+                  <button type="button" data-rounds="3" class="round-opt py-2.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 border border-surface-700 hover:border-accent-400 transition">3R</button>
+                  <button type="button" data-rounds="5" class="round-opt py-2.5 rounded-xl text-xs font-bold bg-accent-500 text-slate-950 border border-accent-400 transition">5R</button>
+                  <button type="button" data-rounds="7" class="round-opt py-2.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 border border-surface-700 hover:border-accent-400 transition">7R</button>
+                  <button type="button" data-rounds="10" class="round-opt py-2.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 border border-surface-700 hover:border-accent-400 transition">10R</button>
+                </div>
+              </div>
+
+              <!-- Time Limit Selector (15s, 30s, 1m, 3m, 5m) -->
+              <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-2">1ラウンドの制限時間</label>
+                <div class="grid grid-cols-5 gap-1.5" id="timer-selector">
+                  <button type="button" data-seconds="15" class="timer-opt py-2.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 border border-surface-700 hover:border-accent-400 transition">15秒</button>
+                  <button type="button" data-seconds="30" class="timer-opt py-2.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 border border-surface-700 hover:border-accent-400 transition">30秒</button>
+                  <button type="button" data-seconds="60" class="timer-opt py-2.5 rounded-xl text-xs font-bold bg-accent-500 text-slate-950 border border-accent-400 transition">1分</button>
+                  <button type="button" data-seconds="180" class="timer-opt py-2.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 border border-surface-700 hover:border-accent-400 transition">3分</button>
+                  <button type="button" data-seconds="300" class="timer-opt py-2.5 rounded-xl text-xs font-bold bg-surface-850 text-slate-300 border border-surface-700 hover:border-accent-400 transition">5分</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Start Practice / Game Button -->
+            <div class="pt-2">
+              <button id="btn-start-game" type="button" class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-accent-500 via-sky-500 to-indigo-500 hover:from-accent-400 hover:to-indigo-400 text-white font-extrabold text-base shadow-xl shadow-sky-500/25 transition flex items-center justify-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <span id="start-btn-label">GeoPin Duel プラクティスを開始</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Mechanics Guide, Hint & Flash Point Rules, Preview Info (5 cols) -->
+        <div class="lg:col-span-5 space-y-5">
+
+          <!-- Flash Points & Private Hint Card -->
+          <div class="rounded-2xl bg-surface-900 border border-amber-500/30 p-4 sm:p-6 space-y-4">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300">
+                <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                  <path d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z"/>
+                </svg>
+              </div>
+              <div>
+                <h3 class="text-base font-bold text-white">フラッシュポイント ＆ 非公開ヒント</h3>
+                <p class="text-xs text-amber-200/80">スピード解答で無料ヒントを獲得して逆転を狙おう</p>
+              </div>
+            </div>
+
+            <div class="space-y-2.5 text-xs text-slate-300 leading-relaxed">
+              <div class="p-3 rounded-xl bg-surface-950/80 border border-surface-800">
+                <strong class="text-amber-300 block mb-0.5">⚡ フラッシュポイント獲得条件</strong>
+                ラウンド開始から経過した秒数が<strong>制限時間の30%未満</strong>でピン確定すると <strong>+1 フラッシュポイント</strong> 獲得！
+              </div>
+
+              <div class="p-3 rounded-xl bg-surface-950/80 border border-surface-800">
+                <strong class="text-sky-300 block mb-0.5">🕵️ あなただけの非公開ヒント（他プレイヤー非表示）</strong>
+                押すたびに段階的に表示されます：
+                <ul class="mt-1.5 space-y-1 pl-4 list-disc text-slate-300">
+                  <li><strong>1回目：</strong>ロケーションについての説明</li>
+                  <li><strong>2回目：</strong>大陸</li>
+                  <li><strong>3回目：</strong>国</li>
+                </ul>
+              </div>
+
+              <div class="p-3 rounded-xl bg-surface-950/80 border border-surface-800">
+                <strong class="text-rose-300 block mb-0.5">📐 距離倍率ルール（1.2倍）</strong>
+                有料ヒントを使うと<strong>今ラウンドの距離誤差が1.2倍</strong>になります（1.2^使用回数）。ただし<strong>フラッシュポイントを1消費すると1回分無料（1.2倍なし）</strong>でヒントを開示できます！
+              </div>
+            </div>
+          </div>
+
+          <!-- 360° & Pinch / Map Engine Info Card -->
+          <div class="rounded-2xl bg-surface-900 border border-surface-700/80 p-4 sm:p-6 space-y-3">
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+              <svg class="w-4 h-4 text-accent-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064"/>
+              </svg>
+              ピンチ操作＆無料地図・360°リユース設計
+            </h3>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              360°ビューとLeaflet世界地図の双方に <code class="text-sky-300">touch-action: none</code>、<code class="text-sky-300">tap: true</code>、<code class="text-sky-300">zoomSnap: 0</code> を適用し、スマホ・タブレットでも2本指ピンチズーム＆ドラッグが滑らかに動作します。
+            </p>
+            <div class="text-xs text-slate-400 bg-surface-950/70 rounded-xl p-3 border border-surface-800">
+              ✓ 毎ラウンド開始時に世界地図のピン・距離線・ズームを自動リセット。<br/>
+              ✓ <code class="text-slate-300">L.Map</code> と <code class="text-slate-300">mapillary.Viewer</code> を再利用して軽量動作。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 2: ACTIVE GAME ROUND SCREEN                          -->
+    <!-- ========================================================= -->
+    <section id="view-game" class="hidden flex-1 flex flex-col max-w-[1600px] w-full mx-auto px-2 sm:px-4 py-2 sm:py-3 gap-2 sm:gap-3">
+
+      <!-- Top HUD Bar -->
+      <div class="rounded-2xl bg-surface-900/95 border border-surface-700/80 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-4 shadow-md">
+        <!-- Round & Topic Info -->
+        <div class="flex items-center gap-2 sm:gap-3">
+          <span class="px-2.5 py-1 rounded-lg bg-accent-500/15 border border-accent-500/30 text-accent-300 text-xs font-extrabold">
+            ROUND <span id="hud-round-num">1</span> / <span id="hud-round-total">5</span>
+          </span>
+          <span id="hud-topic-badge" class="text-xs font-bold text-slate-200">有名な場所</span>
+          <span id="hud-diff-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-surface-800 text-slate-300 border border-surface-700">中級</span>
+        </div>
+
+        <!-- Center Countdown Timer + 30% Flash Window Indicator -->
+        <div class="flex items-center gap-2.5 sm:gap-3">
+          <div id="hud-flash-window-pill" class="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-bold">
+            <span>⚡ フラッシュチャンス中 (経過30%未満)</span>
+          </div>
+          <div class="flex items-center gap-2 px-3 py-1 rounded-xl bg-surface-950 border border-surface-700">
+            <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span id="hud-timer" class="font-mono text-base sm:text-lg font-extrabold text-white tabular-nums">01:00</span>
+          </div>
+        </div>
+
+        <!-- Right Stats: Flash PT, Multiplier, Cumulative Distance -->
+        <div class="flex items-center gap-2 sm:gap-3 text-xs">
+          <div class="px-2.5 py-1 rounded-xl bg-amber-500/10 border border-amber-400/30 text-amber-300 font-bold flex items-center gap-1">
+            <span>⚡</span>
+            <span id="hud-flash-pts">0</span>
+            <span class="text-[10px] text-amber-200/80 hidden md:inline">PT</span>
+          </div>
+          <div class="px-2.5 py-1 rounded-xl bg-surface-800 border border-surface-700 text-slate-200 font-semibold">
+            今R倍率: <strong id="hud-round-mult" class="text-sky-400">1.00x</strong>
+          </div>
+          <div class="px-2.5 py-1 rounded-xl bg-surface-800 border border-surface-700 text-slate-200 font-semibold">
+            累計: <strong id="hud-cum-dist" class="text-emerald-400 tabular-nums">0 km</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Split Workspace: 360° Street View + Interactive World Guess Map -->
+      <div id="game-workspace" class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-[540px] lg:h-[calc(100vh-132px)]">
+
+        <!-- Left / Primary: 360° Street View & Photo Stage (7 cols default, 12 cols when map is collapsed) -->
+        <div id="pano-column" class="lg:col-span-7 relative rounded-2xl bg-surface-900 border border-surface-700/80 overflow-hidden flex flex-col min-h-[300px] sm:min-h-[360px] shadow-xl transition-all">
+
+          <!-- View Mode Switcher & Camera Controls -->
+          <div class="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            <div class="flex items-center gap-1.5 bg-surface-950/85 backdrop-blur p-1 rounded-xl border border-surface-700/80 pointer-events-auto">
+              <button id="btn-view-360" type="button" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-accent-500 text-slate-950 transition">
+                360° Mapillaryビュー
+              </button>
+              <button id="btn-view-photo" type="button" class="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition">
+                スポット視点
+              </button>
+              <span id="pano-engine-tag" class="px-2 py-0.5 text-[10px] font-semibold text-slate-400 hidden sm:inline">Mapillary 360°</span>
+            </div>
+
+            <div class="flex items-center gap-1.5 pointer-events-auto">
+              <button id="btn-zoom-in" type="button" class="w-8 h-8 rounded-xl bg-surface-950/85 hover:bg-surface-800 border border-surface-700 text-white font-bold text-sm flex items-center justify-center transition" title="ズームイン">+</button>
+              <button id="btn-zoom-out" type="button" class="w-8 h-8 rounded-xl bg-surface-950/85 hover:bg-surface-800 border border-surface-700 text-white font-bold text-sm flex items-center justify-center transition" title="ズームアウト">−</button>
+              <button id="btn-reset-view" type="button" class="px-2.5 h-8 rounded-xl bg-surface-950/85 hover:bg-surface-800 border border-surface-700 text-xs font-semibold text-slate-200 transition" title="視点リセット">視点リセット</button>
+              <button id="btn-fullscreen-pano" type="button" class="px-2.5 h-8 rounded-xl bg-surface-950/85 hover:bg-surface-800 border border-surface-700 text-xs font-semibold text-sky-300 transition">全画面</button>
+            </div>
+          </div>
+
+          <!-- Interactive 360 Stage -->
+          <div id="pano-stage" class="flex-1 w-full h-full relative bg-surface-950">
+            <!-- Mapillary Viewer Container -->
+            <div id="gsv-container" class="hidden w-full h-full"></div>
+
+            <!-- Lightweight 360° / Spot Preview Canvas (Active when no Mapillary token or offline) -->
+            <canvas id="pano-canvas" class="w-full h-full block"></canvas>
+
+            <!-- Drag / Pinch / Compass Helper -->
+            <div class="absolute bottom-3 left-3 z-20 bg-surface-950/80 backdrop-blur px-3 py-1.5 rounded-xl border border-surface-700/70 text-[11px] text-slate-300 flex items-center gap-2 pointer-events-none">
+              <span id="pano-helper-text">ドラッグで360°見回す・2本指ピンチ/ボタンで拡大縮小</span>
+              <span class="text-accent-400 font-mono font-bold" id="pano-yaw-label">北 0° (1.0x)</span>
+            </div>
+
+            <!-- Quick Restore Map Button when Map Panel is Collapsed -->
+            <button id="btn-expand-map-floating" type="button" class="hidden absolute bottom-3 right-3 z-20 px-3.5 py-2 rounded-xl bg-accent-500 hover:bg-accent-400 text-slate-950 font-extrabold text-xs shadow-lg transition">
+              🗺️ 世界地図を開く
+            </button>
+          </div>
+
+          <!-- Private Hint Drawer / Panel (Only visible to current player) -->
+          <div class="bg-surface-950/95 border-t border-surface-700/80 p-3 sm:p-4 space-y-2 z-20">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-bold text-sky-300 flex items-center gap-1">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                  </svg>
+                  非公開ヒント（他プレイヤー非表示）
+                </span>
+                <span id="hint-cost-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30 font-semibold">
+                  フラッシュPT残: 0（次ヒント: 距離×1.2倍）
+                </span>
+              </div>
+
+              <button id="btn-use-hint" type="button" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-surface-800 disabled:text-slate-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow">
+                <span>💡 ヒントを見る (<span id="hint-step-counter">0</span>/3)</span>
+              </button>
+            </div>
+
+            <!-- Revealed Private Hints List -->
+            <div id="private-hints-box" class="space-y-1.5 text-xs">
+              <div class="text-slate-500 italic">まだヒントは使用していません。1回目: ロケーション説明 / 2回目: 大陸 / 3回目: 国</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Interactive Leaflet Guess Map + Submit Action (5 cols default) -->
+        <div id="map-column" class="lg:col-span-5 map-dock-panel rounded-2xl bg-surface-900 border border-surface-700/80 overflow-hidden flex flex-col shadow-xl">
+          <div class="px-3 sm:px-4 py-2.5 bg-surface-850 border-b border-surface-700/80 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <h2 class="text-xs sm:text-sm font-bold text-white truncate">世界地図にピンを差す（Leaflet）</h2>
+              <p id="guess-coord-readout" class="text-[11px] text-slate-400 truncate">タップ/クリックでピン・2本指ピンチで拡大縮小</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="btn-clear-pin" type="button" class="px-2.5 py-1 rounded-lg bg-surface-800 hover:bg-surface-700 border border-surface-700 text-[11px] font-semibold text-slate-300 transition">
+                ピン解除
+              </button>
+              <button id="btn-toggle-map-size" type="button" class="px-2.5 py-1 rounded-lg bg-surface-800 hover:bg-surface-700 border border-surface-700 text-[11px] font-semibold text-sky-300 transition" title="地図サイズ切替">
+                拡大
+              </button>
+              <button id="btn-collapse-map" type="button" class="px-2 py-1 rounded-lg bg-surface-800 hover:bg-surface-700 border border-surface-700 text-[11px] font-semibold text-slate-300 transition" title="地図を折りたたむ">
+                −
+              </button>
+            </div>
+          </div>
+
+          <!-- Leaflet World Guess Map Container -->
+          <div id="guess-map" class="flex-1 w-full min-h-[260px] z-10"></div>
+
+          <!-- Multiplayer Live Status Strip (shown in Custom Lobby) -->
+          <div id="lobby-live-strip" class="hidden px-3 py-2 bg-surface-950/90 border-t border-surface-800">
+            <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+              <span>対戦プレイヤー状況</span>
+              <span id="lobby-locked-count">0人 確定済み</span>
+            </div>
+            <div id="lobby-live-players" class="flex flex-wrap gap-1.5"></div>
+          </div>
+
+          <!-- Guess Submit Footer -->
+          <div class="p-3 sm:p-4 bg-surface-950 border-t border-surface-700/80 flex items-center gap-3">
+            <button id="btn-submit-guess" type="button" disabled class="flex-1 py-3 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-surface-800 disabled:text-slate-500 text-slate-950 font-extrabold text-sm transition shadow-lg shadow-emerald-500/20">
+              この位置で決定する
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Reopen Result Button (when user closes modal to inspect map) -->
+      <div id="btn-reopen-res" class="hidden fixed bottom-5 right-5 z-30">
+        <button type="button" class="px-4 py-2.5 rounded-2xl bg-accent-500 hover:bg-accent-400 text-slate-950 font-extrabold text-xs shadow-2xl transition">
+          ラウンド結果を表示
+        </button>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+  <!-- MAPILLARY CLIENT TOKEN MODAL (Free Tier • Optional)       -->
+  <!-- ========================================================= -->
+  <div id="api-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-md w-full rounded-2xl bg-surface-900 border border-surface-700 p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">GeoPin Duel — Mapillary トークン設定（無料）</h3>
+        <button id="btn-close-api-modal" type="button" class="text-slate-400 hover:text-white text-lg font-bold px-2">×</button>
+      </div>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        <strong>Google Maps APIキーや課金は不要</strong>です。無料の <strong>Mapillary Client Token</strong>（<code>MLY|...</code>）を設定すると、Mapillary Graph API v4 と <code>mapillary.Viewer</code> による実写ストリート/360°画像を検索表示します。未設定時は内蔵360°ビューで即座にプレイできます。
+      </p>
+      <div>
+        <label for="input-gmaps-key" class="block text-xs font-semibold text-slate-400 mb-1">Mapillary Client Token（任意・無料）</label>
+        <input id="input-gmaps-key" type="password" placeholder="MLY|..." class="w-full px-3 py-2.5 rounded-xl bg-surface-950 border border-surface-700 text-sm text-white focus:outline-none focus:border-accent-400" />
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="btn-clear-gmaps-key" type="button" class="px-3.5 py-2 rounded-xl bg-surface-800 hover:bg-surface-700 text-xs font-semibold text-slate-300">
+          クリア（内蔵360°使用）
+        </button>
+        <button id="btn-save-gmaps-key" type="button" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-extrabold text-slate-950">
+          保存して適用
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- APPLICATION LOGIC (GeoPin Duel — Mapillary + Leaflet)     -->
+  <!-- ========================================================= -->
+  <script>
+    (function () {
+      'use strict';
+
+      // -----------------------------------------------------------
+      // 1. CURATED LOCATION DATASET (Topics & Difficulty Tiers)
+      // -----------------------------------------------------------
+      const TOPICS = [
+        {
+          id: 'FAMOUS',
+          name: '有名な場所',
+          badge: '定番〜難所',
+          desc: '世界中のアイコニックなランドマークや有名スポットから出題'
+        },
+        {
+          id: 'HERITAGE',
+          name: '世界遺産',
+          badge: '文化・自然遺産',
+          desc: '歴史的建造物、古代遺跡、雄大な自然遺産から出題'
+        },
+        {
+          id: 'CAPITALS',
+          name: '首都',
+          badge: '世界の中心都市',
+          desc: '主要国の首都から通好みの首都まで都市景観・地形で推理'
+        },
+        {
+          id: 'NATURE_URBAN',
+          name: '自然絶景・都市',
+          badge: '地形＆街並み',
+          desc: '海岸・山岳・高原・港湾など地形の手がかりが多いスポット'
+        },
+        {
+          id: 'HARDCORE',
+          name: '地理ガチ勢',
+          badge: '上級〜極限',
+          desc: '植生・緯度経度・孤島・乾燥地帯など地理知識が試される精鋭セット'
+        }
+      ];
+
+      const DIFFICULTY_META = {
+        EASY: { label: '簡単 (Easy)', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+        MEDIUM: { label: '中級 (Medium)', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+        HARD: { label: '上級 (Hard)', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+        HARDCORE: { label: '地理ガチ勢 (Hardcore)', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' }
+      };
+
+      const LOCATIONS = [
+        {
+          id: 'loc-eiffel',
+          name: 'エッフェル塔周辺（シャン・ド・マルス）',
+          lat: 48.8584,
+          lng: 2.2945,
+          continent: 'ヨーロッパ',
+          country: 'フランス',
+          topic: 'FAMOUS',
+          difficulty: 'EASY',
+          svRadius: 600,
+          description: '1889年のパリ万博のために建てられた鉄骨塔のふもと。セーヌ川左岸に広がる広大な芝生公園と整然とした街路樹が特徴です。',
+          theme: { skyTop: '#38bdf8', skyBot: '#e0f2fe', ground: '#3f6212', horizon: '#94a3b8', accent: '#f59e0b', style: 'tower' }
+        },
+        {
+          id: 'loc-shibuya',
+          name: '渋谷スクランブル交差点付近',
+          lat: 35.6595,
+          lng: 139.7004,
+          continent: 'アジア',
+          country: '日本',
+          topic: 'FAMOUS',
+          difficulty: 'EASY',
+          svRadius: 400,
+          description: '高層ビル群と大型ビジョン、複数の横断歩道が交差する世界有数の繁華街。鉄道ターミナルのすぐ近くに広がります。',
+          theme: { skyTop: '#1d4ed8', skyBot: '#93c5fd', ground: '#1e293b', horizon: '#475569', accent: '#38bdf8', style: 'city' }
+        },
+        {
+          id: 'loc-statue-liberty',
+          name: '自由の女神（リバティ島）',
+          lat: 40.6892,
+          lng: -74.0445,
+          continent: '北アメリカ',
+          country: 'アメリカ合衆国',
+          topic: 'HERITAGE',
+          difficulty: 'EASY',
+          svRadius: 800,
+          description: 'ハドソン川河口の港湾に浮かぶ小島に立つ巨大な銅像。対岸にマンハッタンの摩天楼群を望むことができます。',
+          theme: { skyTop: '#0284c7', skyBot: '#bae6fd', ground: '#0369a1', horizon: '#64748b', accent: '#34d399', style: 'island' }
+        },
+        {
+          id: 'loc-machu-picchu',
+          name: 'マチュ・ピチュ',
+          lat: -13.1631,
+          lng: -72.5450,
+          continent: '南アメリカ',
+          country: 'ペルー',
+          topic: 'HERITAGE',
+          difficulty: 'MEDIUM',
+          svRadius: 1500,
+          description: 'アンデス山脈の急峻な尾根に築かれたインカ帝国の空中都市。石組みの段々畑と切り立つ緑の山々に囲まれています。',
+          theme: { skyTop: '#0ea5e9', skyBot: '#e2e8f0', ground: '#15803d', horizon: '#166534', accent: '#eab308', style: 'mountain' }
+        },
+        {
+          id: 'loc-colosseum',
+          name: 'コロッセオ',
+          lat: 41.8902,
+          lng: 12.4922,
+          continent: 'ヨーロッパ',
+          country: 'イタリア',
+          topic: 'HERITAGE',
+          difficulty: 'EASY',
+          svRadius: 600,
+          description: '古代ローマ時代に建造された巨大な円形闘技場。トラバーチン石灰岩のアーチが重なる壮大な遺跡です。',
+          theme: { skyTop: '#2563eb', skyBot: '#fde68a', ground: '#78716c', horizon: '#a8a29e', accent: '#d97706', style: 'ruins' }
+        },
+        {
+          id: 'loc-pyramids-giza',
+          name: 'ギザの大ピラミッド周辺',
+          lat: 29.9792,
+          lng: 31.1342,
+          continent: 'アフリカ',
+          country: 'エジプト',
+          topic: 'HERITAGE',
+          difficulty: 'EASY',
+          svRadius: 1200,
+          description: 'ナイル川西岸の砂漠台地にそびえる古代王墓群。乾燥した黄土色の砂礫と幾何学的な巨石のシルエットが印象的です。',
+          theme: { skyTop: '#0369a1', skyBot: '#fef08a', ground: '#ca8a04', horizon: '#eab308', accent: '#f59e0b', style: 'desert' }
+        },
+        {
+          id: 'loc-tokyo-capital',
+          name: '東京（皇居外苑・丸の内周辺）',
+          lat: 35.6812,
+          lng: 139.7671,
+          continent: 'アジア',
+          country: '日本',
+          topic: 'CAPITALS',
+          difficulty: 'EASY',
+          svRadius: 500,
+          description: '東アジアの主要首都。歴史的な石垣とお濠の緑に隣接して、近代的な超高層オフィス街が立ち並びます。',
+          theme: { skyTop: '#0284c7', skyBot: '#dbeafe', ground: '#1e293b', horizon: '#334155', accent: '#38bdf8', style: 'city' }
+        },
+        {
+          id: 'loc-reykjavik',
+          name: 'レイキャヴィーク（ハルパ・旧港エリア）',
+          lat: 64.1466,
+          lng: -21.9426,
+          continent: 'ヨーロッパ',
+          country: 'アイスランド',
+          topic: 'CAPITALS',
+          difficulty: 'MEDIUM',
+          svRadius: 1000,
+          description: '世界最北端の首都のひとつ。北大西洋の冷涼な港湾とカラフルな低層建築、遠くの火山性山並みが特徴です。',
+          theme: { skyTop: '#1e3a8a', skyBot: '#cbd5e1', ground: '#1e293b', horizon: '#475569', accent: '#fb7185', style: 'coast' }
+        },
+        {
+          id: 'loc-canberra',
+          name: 'キャンベラ（バーリー・グリフィン湖畔）',
+          lat: -35.2809,
+          lng: 149.1300,
+          continent: 'オセアニア',
+          country: 'オーストラリア',
+          topic: 'CAPITALS',
+          difficulty: 'HARD',
+          svRadius: 1200,
+          description: '計画都市として設計された南半球の首都。人工湖の湖畔に緑地と公共施設が計画的に配置されています。',
+          theme: { skyTop: '#0ea5e9', skyBot: '#e0f2fe', ground: '#166534', horizon: '#4d7c0f', accent: '#38bdf8', style: 'lake' }
+        },
+        {
+          id: 'loc-nairobi',
+          name: 'ナイロビ',
+          lat: -1.2921,
+          lng: 36.8219,
+          continent: 'アフリカ',
+          country: 'ケニア',
+          topic: 'CAPITALS',
+          difficulty: 'MEDIUM',
+          svRadius: 1200,
+          description: '標高約1,700mの高原に位置する東アフリカの首都。赤道に近く温暖な気候で、都市近郊にサバンナの草原が広がります。',
+          theme: { skyTop: '#0284c7', skyBot: '#fef3c7', ground: '#65a30d', horizon: '#a16207', accent: '#f59e0b', style: 'savanna' }
+        },
+        {
+          id: 'loc-banff-lake',
+          name: 'バンフ国立公園（ロッキー山脈周辺）',
+          lat: 51.1784,
+          lng: -115.5708,
+          continent: '北アメリカ',
+          country: 'カナダ',
+          topic: 'NATURE_URBAN',
+          difficulty: 'MEDIUM',
+          svRadius: 1500,
+          description: 'カナディアン・ロッキーの針葉樹林と切り立つ岩峰に囲まれた山岳リゾート地域。冷涼な高山の空気が漂います。',
+          theme: { skyTop: '#0369a1', skyBot: '#e0f2fe', ground: '#14532d', horizon: '#334155', accent: '#38bdf8', style: 'mountain' }
+        },
+        {
+          id: 'loc-sydney-harbour',
+          name: 'シドニー港・サーキュラー・キー周辺',
+          lat: -33.8568,
+          lng: 151.2153,
+          continent: 'オセアニア',
+          country: 'オーストラリア',
+          topic: 'NATURE_URBAN',
+          difficulty: 'EASY',
+          svRadius: 800,
+          description: '入り江の地形を活かした南半球の大港湾都市。帆のような白い屋根の劇場建築と大きなアーチ橋が海辺を彩ります。',
+          theme: { skyTop: '#0284c7', skyBot: '#bae6fd', ground: '#0f172a', horizon: '#1e3a8a', accent: '#f8fafc', style: 'coast' }
+        },
+        {
+          id: 'loc-svalbard-longyearbyen',
+          name: 'ロングイェールビーン（スピッツベルゲン島）',
+          lat: 78.2232,
+          lng: 15.6267,
+          continent: 'ヨーロッパ',
+          country: 'ノルウェー',
+          topic: 'HARDCORE',
+          difficulty: 'HARDCORE',
+          svRadius: 2000,
+          description: '北緯78度付近の極北の集落。永久凍土の上に建てられた高床式パイプと、樹木のほとんどない岩肌・氷河の谷が特徴です。',
+          theme: { skyTop: '#0f172a', skyBot: '#94a3b8', ground: '#cbd5e1', horizon: '#64748b', accent: '#38bdf8', style: 'arctic' }
+        },
+        {
+          id: 'loc-atacama-sanpedro',
+          name: 'アタカマ砂漠（サン・ペドロ・デ・アタカマ近郊）',
+          lat: -22.9087,
+          lng: -68.1997,
+          continent: '南アメリカ',
+          country: 'チリ',
+          topic: 'HARDCORE',
+          difficulty: 'HARDCORE',
+          svRadius: 2000,
+          description: '世界有数の超乾燥地帯の高原。塩類平原や火山円錐が連なり、澄み切った空気と乾いた大地が広がります。',
+          theme: { skyTop: '#1d4ed8', skyBot: '#bae6fd', ground: '#d6d3d1', horizon: '#a8a29e', accent: '#f97316', style: 'desert' }
+        },
+        {
+          id: 'loc-ulaanbaatar',
+          name: 'ウランバートル（トー川流域）',
+          lat: 47.8864,
+          lng: 106.9057,
+          continent: 'アジア',
+          country: 'モンゴル',
+          topic: 'HARDCORE',
+          difficulty: 'HARD',
+          svRadius: 1500,
+          description: '中央アジアのステップ気候帯にある内陸首都。集合住宅群の周辺にゲル（移動式住居）の集落と草原の丘陵が見られます。',
+          theme: { skyTop: '#0369a1', skyBot: '#e0f2fe', ground: '#4d7c0f', horizon: '#78716c', accent: '#fbbf24', style: 'savanna' }
+        },
+        {
+          id: 'loc-st-helena-jamestown',
+          name: 'ジェームズタウン（セントヘレナ島）',
+          lat: -15.9244,
+          lng: -5.7181,
+          continent: 'アフリカ',
+          country: 'イギリス（海外領）',
+          topic: 'HARDCORE',
+          difficulty: 'HARDCORE',
+          svRadius: 2500,
+          description: '南大西洋の孤島にある深い峡谷の港町。切り立つ玄武岩の崖に挟まれた狭い谷間にコロニアル様式の建物が並びます。',
+          theme: { skyTop: '#0284c7', skyBot: '#e2e8f0', ground: '#334155', horizon: '#475569', accent: '#facc15', style: 'mountain' }
+        }
+      ];
+
+      // -----------------------------------------------------------
+      // 2. APPLICATION STATE & MULTI-TAB LOBBY SYNC
+      // -----------------------------------------------------------
+      const STORAGE_KEY_GMAPS = 'geopin_duel_mapillary_token_v1';
+      const STORAGE_KEY_LOBBY_PREFIX = 'geopin_duel_lobby_v2_';
+
+      const state = {
+        mode: 'PRACTICE', // 'PRACTICE' | 'LOBBY'
+        playerId: 'p_' + Math.random().toString(36).slice(2, 8),
+        playerName: 'Explorer_JP',
+        passcode: '48291037',
+        lobbyMembers: [],
+        selectedTopic: 'FAMOUS',
+        selectedDifficulty: 'ALL',
+        roundsCount: 5,
+        timeLimitSec: 60, // 15, 30, 60, 180, 300
+        mapillaryToken: localStorage.getItem(STORAGE_KEY_GMAPS) || '',
+
+        // Active Game State
+        gameLocations: [],
+        currentRoundIdx: 0,
+        roundStartTime: 0,
+        roundElapsedSec: 0,
+        timerInterval: null,
+        roundSubmitted: false,
+
+        // Player Stats
+        flashPoints: 0,
+        cumulativeDistanceKm: 0,
+        roundHintsUsed: 0,
+        roundFreeHintsUsed: 0,
+        revealedHints: [],
+        guessLatLng: null,
+        roundHistory: [],
+
+        // Map Dock UI State
+        mapExpanded: false,
+        mapCollapsed: false,
+
+        // Panorama View State
+        panoViewMode: '360', // '360' | 'PHOTO'
+        panoYaw: 0,
+        panoPitch: 0,
+        panoZoom: 1,
+        isDraggingPano: false,
+        dragStartX: 0,
+        dragStartY: 0,
+        mapillaryViewer: null,
+        usingRealMapillary: false
+      };
+
+      // BroadcastChannel for same-browser multi-tab lobby sync
+      let lobbyChannel = null;
+      if ('BroadcastChannel' in window) {
+        lobbyChannel = new BroadcastChannel('geopin_duel_lobby_channel_v2');
+        lobbyChannel.onmessage = (event) => {
+          const msg = event.data;
+          if (!msg || msg.passcode !== state.passcode || msg.senderId === state.playerId) return;
+          if (msg.type === 'LOBBY_UPDATE') {
+            state.lobbyMembers = msg.members;
+            renderLobbyMembers();
+          } else if (msg.type === 'GAME_START') {
+            showToast('ホストがカスタムロビーを開始しました！', 'info');
+            startGameSession(msg.config, msg.locationIds);
+          } else if (msg.type === 'PLAYER_LOCKED') {
+            const m = state.lobbyMembers.find((x) => x.id === msg.playerId);
+            if (m) {
+              m.locked = true;
+              m.cumDist = msg.cumDist;
+              renderLobbyLiveStrip();
+            }
+          }
+        };
+      }
+
+      // -----------------------------------------------------------
+      // 6. LEAFLET WORLD GUESS MAP (FREE OSM / CARTO • REUSED)
+      // -----------------------------------------------------------
+      let leafletMap = null;
+      let leafletGuessMarker = null;
+      let leafletActualMarker = null;
+      let leafletDistanceLine = null;
+      let fallbackMapCanvas = null;
+
+      function ensureLeafletMapInitialized() {
+        if (!window.L || typeof window.L.map !== 'function') {
+          return false;
+        }
+        if (!leafletMap) {
+          leafletMap = window.L.map('guess-map', {
+            center: [20, 10],
+            zoom: 2,
+            minZoom: 1,
+            maxZoom: 18,
+            zoomSnap: 0,
+            zoomDelta: 0.5,
+            wheelPxPerZoomLevel: 80,
+            tap: true,
+            bounceAtZoomLimits: true,
+            worldCopyJump: true
+          });
+
+          // Free OpenStreetMap tiles with CARTO dark/positron fallback
+          const osmLayer = window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+          });
+
+          const cartoLayer = window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            maxZoom: 19,
+            attribution: '&copy; CARTO'
+          });
+
+          osmLayer.on('tileerror', () => {
+            if (leafletMap && !leafletMap.hasLayer(cartoLayer)) {
+              cartoLayer.addTo(leafletMap);
+            }
+          });
+
+          osmLayer.addTo(leafletMap);
+
+          leafletMap.on('click', (e) => {
+            if (state.roundSubmitted || !e.latlng) return;
+            const lat = Math.max(-85, Math.min(85, e.latlng.lat));
+            const rawLng = e.latlng.lng;
+            const wrappedLng = ((((rawLng + 180) % 360) + 360) % 360) - 180;
+            setGuessPin(lat, wrappedLng);
+          });
+        }
+        return true;
+      }
+
+      // Cleanly resets pins, polyline, and camera every round without rebuilding the Leaflet map instance
+      function initOrResetGuessMap() {
+        state.guessLatLng = null;
+        el.btnSubmitGuess.disabled = true;
+        el.guessCoordReadout.textContent = 'タップ/クリックでピン・2本指ピンチで拡大縮小';
+
+        if (ensureLeafletMapInitialized()) {
+          if (fallbackMapCanvas) {
+            fallbackMapCanvas.classList.add('hidden');
+          }
+          if (leafletGuessMarker) {
+            leafletMap.removeLayer(leafletGuessMarker);
+            leafletGuessMarker = null;
+          }
+          if (leafletActualMarker) {
+            leafletMap.removeLayer(leafletActualMarker);
+            leafletActualMarker = null;
+          }
+          if (leafletDistanceLine) {
+            leafletMap.removeLayer(leafletDistanceLine);
+            leafletDistanceLine = null;
+          }
+          leafletMap.setView([20, 10], 2, { animate: false });
+          setTimeout(() => leafletMap?.invalidateSize(), 40);
+        } else {
+          if (fallbackMapCanvas) {
+            fallbackMapCanvas.classList.remove('hidden');
+          }
+          renderFallbackWorldMapCanvas();
+        }
+      }
+
+      function setGuessPin(lat, lng) {
+        state.guessLatLng = { lat, lng };
+
+        if (leafletMap && (!fallbackMapCanvas || fallbackMapCanvas.classList.contains('hidden'))) {
+          const latlng = [lat, lng];
+          if (!leafletGuessMarker) {
+            leafletGuessMarker = window.L.circleMarker(latlng, {
+              radius: 9,
+              color: '#ffffff',
+              weight: 3,
+              fillColor: '#38bdf8',
+              fillOpacity: 1
+            }).addTo(leafletMap);
+          } else {
+            leafletGuessMarker.setLatLng(latlng);
+          }
+        } else {
+          renderFallbackWorldMapCanvas();
+        }
+
+        el.guessCoordReadout.textContent = `選択座標: ${lat.toFixed(4)}°, ${lng.toFixed(4)}°`;
+        el.btnSubmitGuess.disabled = false;
+      }
+
+      function drawRoundResultOnMap(loc) {
+        if (!state.guessLatLng) return;
+
+        if (leafletMap && (!fallbackMapCanvas || fallbackMapCanvas.classList.contains('hidden'))) {
+          const actualPt = [loc.lat, loc.lng];
+          const guessPt = [state.guessLatLng.lat, state.guessLatLng.lng];
+
+          if (leafletActualMarker) leafletMap.removeLayer(leafletActualMarker);
+          leafletActualMarker = window.L.circleMarker(actualPt, {
+            radius: 10,
+            color: '#ffffff',
+            weight: 3,
+            fillColor: '#ef4444',
+            fillOpacity: 1
+          }).addTo(leafletMap);
+
+          if (leafletDistanceLine) leafletMap.removeLayer(leafletDistanceLine);
+          leafletDistanceLine = window.L.polyline([guessPt, actualPt], {
+            color: '#f59e0b',
+            weight: 3,
+            dashArray: '6, 6'
+          }).addTo(leafletMap);
+
+          const group = window.L.featureGroup([
+            window.L.marker(guessPt),
+            window.L.marker(actualPt)
+          ]);
+          leafletMap.fitBounds(group.getBounds().pad(0.25));
+        } else {
+          renderFallbackWorldMapCanvas();
+        }
+      }
+
+      function applyMapDockLayout() {
+        if (state.mapCollapsed) {
+          el.mapColumn.classList.add('hidden');
+          el.panoColumn.classList.remove('lg:col-span-7', 'lg:col-span-5');
+          el.panoColumn.classList.add('lg:col-span-12');
+          el.btnExpandMapFloating.classList.remove('hidden');
+        } else {
+          el.mapColumn.classList.remove('hidden');
+          el.btnExpandMapFloating.classList.add('hidden');
+          if (state.mapExpanded) {
+            el.panoColumn.classList.remove('lg:col-span-7', 'lg:col-span-12');
+            el.panoColumn.classList.add('lg:col-span-5');
+            el.mapColumn.classList.remove('lg:col-span-5');
+            el.mapColumn.classList.add('lg:col-span-7');
+            el.btnToggleMapSize.textContent = '縮小';
+          } else {
+            el.panoColumn.classList.remove('lg:col-span-5', 'lg:col-span-12');
+            el.panoColumn.classList.add('lg:col-span-7');
+            el.mapColumn.classList.remove('lg:col-span-7');
+            el.mapColumn.classList.add('lg:col-span-5');
+            el.btnToggleMapSize.textContent = '拡大';
+          }
+        }
+
+        setTimeout(() => {
+          if (leafletMap) {
+            leafletMap.invalidateSize();
+          } else {
+            renderFallbackWorldMapCanvas();
+          }
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc && !state.usingRealMapillary) drawCanvasPanorama(loc);
+          if (state.mapillaryViewer && state.usingRealMapillary) {
+            state.mapillaryViewer.resize();
+          }
+        }, 60);
+      }
+
+      // -----------------------------------------------------------
+      // 7. MAPILLARY JS + GRAPH API v4 (FREE 360° IMAGERY)
+      // -----------------------------------------------------------
+      async function fetchNearestMapillaryImageId(lat, lng, radiusMeters = 1500) {
+        if (!state.mapillaryToken || !navigator.onLine) return null;
+        const deltaLat = radiusMeters / 111320;
+        const deltaLng = radiusMeters / Math.max(10000, 111320 * Math.cos((lat * Math.PI) / 180));
+        const minLng = (lng - deltaLng).toFixed(5);
+        const minLat = (lat - deltaLat).toFixed(5);
+        const maxLng = (lng + deltaLng).toFixed(5);
+        const maxLat = (lat + deltaLat).toFixed(5);
+
+        const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(
+          state.mapillaryToken
+        )}&fields=id,geometry,is_pano&bbox=${minLng},${minLat},${maxLng},${maxLat}&limit=10`;
+
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok) return null;
+          const json = await resp.json();
+          const items = Array.isArray(json.data) ? json.data : [];
+          if (items.length === 0) return null;
+
+          // Prefer 360° panorama images in 360 mode, otherwise nearest available image
+          const preferred =
+            state.panoViewMode === '360'
+              ? items.find((it) => it.is_pano) || items[0]
+              : items[0];
+          return preferred && preferred.id ? String(preferred.id) : null;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      async function renderCurrentPanorama(loc) {
+        state.panoYaw = 0;
+        state.panoPitch = 0;
+        state.panoZoom = 1;
+        state.usingRealMapillary = false;
+        updateYawLabel();
+
+        const hasViewerLib = Boolean(window.mapillary && window.mapillary.Viewer);
+        if (state.mapillaryToken && hasViewerLib) {
+          el.panoEngineTag.textContent = 'Mapillary Graph API 検索中...';
+          const imageId = await fetchNearestMapillaryImageId(loc.lat, loc.lng, loc.svRadius || 1500);
+          if (imageId) {
+            state.usingRealMapillary = true;
+            el.gsvContainer.classList.remove('hidden');
+            el.panoCanvas.classList.add('hidden');
+            el.panoEngineTag.textContent =
+              state.panoViewMode === '360' ? 'Mapillary 360° ビューア' : 'Mapillary ストリート写真';
+            el.panoHelperText.textContent = 'ドラッグで360°見回す・2本指ピンチで拡大縮小';
+
+            if (!state.mapillaryViewer) {
+              state.mapillaryViewer = new window.mapillary.Viewer({
+                container: 'gsv-container',
+                accessToken: state.mapillaryToken,
+                imageId
+              });
+            } else {
+              await state.mapillaryViewer.moveTo(imageId);
+            }
+            return;
+          }
+          fallbackToCanvasPano(loc, '周辺にMapillary画像が見つからないため内蔵360°表示中');
+        } else {
+          fallbackToCanvasPano(
+            loc,
+            state.mapillaryToken ? '内蔵360°ビュー表示中' : '無料内蔵360°ビュー（Mapillaryトークン未設定）'
+          );
+        }
+      }
+
+      function fallbackToCanvasPano(loc, tagLabel) {
+        state.usingRealMapillary = false;
+        el.gsvContainer.classList.add('hidden');
+        el.panoCanvas.classList.remove('hidden');
+        el.panoEngineTag.textContent = tagLabel || (state.panoViewMode === '360' ? '内蔵360°パノラマ' : 'スポット視点');
+        el.panoHelperText.textContent = 'ドラッグで360°見回す・2本指ピンチ/ボタンで拡大縮小';
+        drawCanvasPanorama(loc);
+      }
+
+      function resizeCanvasToContainer() {
+        const rect = el.panoStage.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, Math.floor(rect.width));
+        const h = Math.max(1, Math.floor(rect.height));
+        if (el.panoCanvas.width !== w * dpr || el.panoCanvas.height !== h * dpr) {
+          el.panoCanvas.width = w * dpr;
+          el.panoCanvas.height = h * dpr;
+        }
+        return { w, h, dpr };
+      }
+
+      function drawCanvasPanorama(loc) {
+        if (!loc || el.panoCanvas.classList.contains('hidden')) return;
+        const { w, h, dpr } = resizeCanvasToContainer();
+        const ctx = el.panoCanvas.getContext('2d');
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        const theme = loc.theme || {
+          skyTop: '#0284c7',
+          skyBot: '#bae6fd',
+          ground: '#1e293b',
+          horizon: '#475569',
+          accent: '#38bdf8',
+          style: 'city'
+        };
+
+        const effectiveYaw = state.panoViewMode === '360' ? state.panoYaw : 0;
+        const panOffsetX = (effectiveYaw / 180) * (w * 0.75) * state.panoZoom;
+        const panOffsetY = (state.panoPitch / 45) * (h * 0.2) * state.panoZoom;
+        const horizonY = h * 0.62 + panOffsetY;
+
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, Math.max(10, horizonY));
+        skyGrad.addColorStop(0, theme.skyTop);
+        skyGrad.addColorStop(1, theme.skyBot);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        const gndGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+        gndGrad.addColorStop(0, theme.horizon);
+        gndGrad.addColorStop(0.25, theme.ground);
+        gndGrad.addColorStop(1, '#070b14');
+        ctx.fillStyle = gndGrad;
+        ctx.fillRect(0, horizonY, w, Math.max(0, h - horizonY));
+
+        const span = Math.max(640, w * 1.2);
+        const startK = Math.floor((-panOffsetX - span) / span);
+        const endK = Math.ceil((w - panOffsetX + span) / span);
+
+        for (let k = startK; k <= endK; k++) {
+          const baseX = k * span + panOffsetX;
+
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+          ctx.beginPath();
+          ctx.moveTo(baseX, horizonY);
+          ctx.lineTo(baseX + span * 0.2, horizonY - h * 0.14 * state.panoZoom);
+          ctx.lineTo(baseX + span * 0.45, horizonY - h * 0.06 * state.panoZoom);
+          ctx.lineTo(baseX + span * 0.75, horizonY - h * 0.18 * state.panoZoom);
+          ctx.lineTo(baseX + span, horizonY);
+          ctx.closePath();
+          ctx.fill();
+
+          const lmX = baseX + span * 0.5;
+          const lmH = h * 0.24 * state.panoZoom;
+          const lmW = span * 0.14 * state.panoZoom;
+
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+          if (theme.style === 'tower') {
+            ctx.beginPath();
+            ctx.moveTo(lmX - lmW * 0.5, horizonY);
+            ctx.lineTo(lmX - lmW * 0.08, horizonY - lmH);
+            ctx.lineTo(lmX + lmW * 0.08, horizonY - lmH);
+            ctx.lineTo(lmX + lmW * 0.5, horizonY);
+            ctx.closePath();
+            ctx.fill();
+          } else if (theme.style === 'desert') {
+            ctx.beginPath();
+            ctx.moveTo(lmX - lmW * 0.75, horizonY);
+            ctx.lineTo(lmX - lmW * 0.15, horizonY - lmH * 0.75);
+            ctx.lineTo(lmX + lmW * 0.15, horizonY - lmH * 0.75);
+            ctx.lineTo(lmX + lmW * 0.75, horizonY);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.fillRect(lmX - lmW * 0.6, horizonY - lmH * 0.7, lmW * 0.35, lmH * 0.7);
+            ctx.fillRect(lmX - lmW * 0.15, horizonY - lmH, lmW * 0.4, lmH);
+            ctx.fillRect(lmX + lmW * 0.3, horizonY - lmH * 0.6, lmW * 0.3, lmH * 0.6);
+          }
+
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(lmX, horizonY - 8);
+          ctx.lineTo(lmX, horizonY + 8);
+          ctx.stroke();
+        }
+
+        const clueText = `${loc.topic === 'CAPITALS' ? '都市景観' : loc.topic === 'HERITAGE' ? '遺産・地形' : 'ロケーション'}ビュー • ドラッグ＆ピンチ操作対応`;
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.65)';
+        ctx.fillRect(14, h - 54, Math.min(w - 28, 360), 24);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '600 11px Inter, "Noto Sans JP", sans-serif';
+        ctx.fillText(clueText, 22, h - 38);
+
+        ctx.restore();
+      }
+
+      function updateYawLabel() {
+        const norm = ((((Math.round(state.panoYaw)) % 360) + 360) % 360);
+        const dirs = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+        const dirName = dirs[Math.round(norm / 45) % 8];
+        el.panoYawLabel.textContent = `${dirName} ${norm}° (${state.panoZoom.toFixed(1)}x)`;
+      }
+
+      // Two-finger pinch distance tracking for canvas panorama
+      let pinchStartDist = 0;
+      let pinchStartZoom = 1;
+
+      function touchDistance(t1, t2) {
+        const dx = t1.clientX - t2.clientX;
+        const dy = t1.clientY - t2.clientY;
+        return Math.hypot(dx, dy);
+      }
+
+      el.panoStage.addEventListener('touchstart', (e) => {
+        if (state.usingRealMapillary) return;
+        if (e.touches.length === 2) {
+          state.isDraggingPano = false;
+          pinchStartDist = Math.max(10, touchDistance(e.touches[0], e.touches[1]));
+          pinchStartZoom = state.panoZoom;
+        }
+      }, { passive: true });
+
+      el.panoStage.addEventListener('touchmove', (e) => {
+        if (state.usingRealMapillary) return;
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          const dist = touchDistance(e.touches[0], e.touches[1]);
+          const scale = dist / pinchStartDist;
+          state.panoZoom = Math.max(0.8, Math.min(2.6, pinchStartZoom * scale));
+          updateYawLabel();
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc) drawCanvasPanorama(loc);
+        }
+      }, { passive: false });
+
+      el.panoStage.addEventListener('pointerdown', (e) => {
+        if (state.panoViewMode !== '360' || state.usingRealMapillary || !el.gsvContainer.classList.contains('hidden')) return;
+        state.isDraggingPano = true;
+        state.dragStartX = e.clientX;
+        state.dragStartY = e.clientY;
+        el.panoStage.setPointerCapture(e.pointerId);
+      });
+
+      el.panoStage.addEventListener('pointermove', (e) => {
+        if (!state.isDraggingPano) return;
+        const dx = e.clientX - state.dragStartX;
+        const dy = e.clientY - state.dragStartY;
+        state.dragStartX = e.clientX;
+        state.dragStartY = e.clientY;
+
+        state.panoYaw = ((((state.panoYaw - dx * 0.25) + 180) % 360) + 360) % 360 - 180;
+        state.panoPitch = Math.max(-35, Math.min(35, state.panoPitch + dy * 0.15));
+        updateYawLabel();
+        const loc = state.gameLocations[state.currentRoundIdx];
+        if (loc) drawCanvasPanorama(loc);
+      });
+
+      el.panoStage.addEventListener('pointerup', (e) => {
+        if (state.isDraggingPano) {
+          state.isDraggingPano = false;
+          try { el.panoStage.releasePointerCapture(e.pointerId); } catch (_) {}
+        }
+      });
+
+      el.panoStage.addEventListener(
+        'wheel',
+        (e) => {
+          if (state.usingRealMapillary) return;
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.15 : -0.15;
+          state.panoZoom = Math.max(0.8, Math.min(2.6, state.panoZoom + delta));
+          updateYawLabel();
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc) drawCanvasPanorama(loc);
+        },
+        { passive: false }
+      );
+
+      // -----------------------------------------------------------
+      // 8. PRIVATE HINT & FLASH POINT SYSTEM
+      // -----------------------------------------------------------
+      function updateHintUI() {
+        const used = state.roundHintsUsed;
+        el.hintStepCounter.textContent = used;
+        el.btnUseHint.disabled = used >= 3 || state.roundSubmitted;
+
+        if (used >= 3) {
+          el.hintCostBadge.textContent = '全3段階のヒントを開示済み';
+          el.hintCostBadge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-surface-800 text-slate-400 border border-surface-700 font-semibold';
+        } else if (state.flashPoints > 0) {
+          el.hintCostBadge.textContent = `フラッシュPT残: ${state.flashPoints}（次ヒントは無料・1.2倍なし！）`;
+          el.hintCostBadge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold';
+        } else {
+          el.hintCostBadge.textContent = 'フラッシュPT残: 0（次ヒント: 今R距離 × 1.2倍）';
+          el.hintCostBadge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-semibold';
+        }
+
+        if (state.revealedHints.length === 0) {
+          el.privateHintsBox.innerHTML =
+            '<div class="text-slate-500 italic">まだヒントは使用していません。1回目: ロケーション説明 / 2回目: 大陸 / 3回目: 国</div>';
+        } else {
+          el.privateHintsBox.innerHTML = state.revealedHints
+            .map(
+              (h) => `
+              <div class="px-3 py-2 rounded-xl bg-surface-900 border border-indigo-500/30 flex items-start justify-between gap-2">
+                <div>
+                  <span class="font-bold text-indigo-300 mr-1.5">[ヒント${h.level}: ${h.label}]</span>
+                  <span class="text-slate-100">${escapeHtml(h.text)}</span>
+                </div>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                  h.free ? 'bg-amber-500/20 text-amber-300' : 'bg-rose-500/20 text-rose-300'
+                }">${h.free ? '⚡無料' : '×1.2倍'}</span>
+              </div>
+            `
+            )
+            .join('');
+        }
+
+        updateHeaderBadges();
+      }
+
+      function handleUseHint() {
+        if (state.roundSubmitted || state.roundHintsUsed >= 3) return;
+        const loc = state.gameLocations[state.currentRoundIdx];
+        if (!loc) return;
+
+        const nextStep = state.roundHintsUsed + 1;
+        let isFree = false;
+        if (state.flashPoints > 0) {
+          state.flashPoints -= 1;
+          state.roundFreeHintsUsed += 1;
+          isFree = true;
+          showToast('フラッシュポイントを1消費し、無料でヒントを開示しました！', 'success');
+        } else {
+          showToast(`非公開ヒント${nextStep}を開示しました（今ラウンドの距離が1.2倍になります）`, 'warn');
+        }
+
+        state.roundHintsUsed = nextStep;
+
+        let label = '';
+        let text = '';
+        if (nextStep === 1) {
+          label = 'ロケーション説明';
+          text = loc.description;
+        } else if (nextStep === 2) {
+          label = '大陸';
+          text = loc.continent;
+        } else if (nextStep === 3) {
+          label = '国';
+          text = loc.country;
+        }
+
+        state.revealedHints.push({ level: nextStep, label, text, free: isFree });
+        updateHintUI();
+      }
+
+      // -----------------------------------------------------------
+      // 9. GAME FLOW, TIMER, ROUND EVALUATION & FINAL SCOREBOARD
+      // -----------------------------------------------------------
+      function buildRoundLocations(count) {
+        const primary = [...getFilteredLocations()];
+        const fallbackPool = LOCATIONS.filter((x) => !primary.some((p) => p.id === x.id));
+
+        const shuffle = (arr) => {
+          const copy = [...arr];
+          for (let i = copy.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [copy[i], copy[j]] = [copy[j], copy[i]];
+          }
+          return copy;
+        };
+
+        let chosen = shuffle(primary).slice(0, count);
+        if (chosen.length < count) {
+          const extra = shuffle(fallbackPool).slice(0, count - chosen.length);
+          chosen = chosen.concat(extra);
+        }
+        return chosen;
+      }
+
+      function startGameSession(customConfig = null, forcedLocationIds = null) {
+        state.playerName = (el.inputPlayerName.value || 'Explorer_JP').trim() || 'Explorer_JP';
+
+        if (customConfig) {
+          state.selectedTopic = customConfig.topic;
+          state.selectedDifficulty = customConfig.difficulty;
+          state.roundsCount = customConfig.roundsCount;
+          state.timeLimitSec = customConfig.timeLimitSec;
+        }
+
+        if (Array.isArray(forcedLocationIds) && forcedLocationIds.length > 0) {
+          const mapById = new Map(LOCATIONS.map((l) => [l.id, l]));
+          state.gameLocations = forcedLocationIds.map((id) => mapById.get(id)).filter(Boolean);
+        } else {
+          state.gameLocations = buildRoundLocations(state.roundsCount);
+        }
+
+        state.currentRoundIdx = 0;
+        state.flashPoints = 0;
+        state.cumulativeDistanceKm = 0;
+        state.roundHistory = [];
+        state.mapExpanded = false;
+        state.mapCollapsed = false;
+
+        if (state.mode === 'LOBBY') {
+          if (state.lobbyMembers.length === 0) {
+            initLobbyMembers();
+          }
+          state.lobbyMembers.forEach((m) => {
+            m.cumDist = 0;
+            m.flashPts = 0;
+            m.locked = false;
+          });
+          persistAndBroadcastLobby();
+        }
+
+        el.viewSetup.classList.add('hidden');
+        el.viewFinal.classList.add('hidden');
+        el.viewGame.classList.remove('hidden');
+        el.roundResultModal.classList.add('hidden');
+        el.btnReopenRes.classList.add('hidden');
+
+        el.lobbyLiveStrip.classList.toggle('hidden', state.mode !== 'LOBBY');
+        applyMapDockLayout();
+        setupRound(0);
+      }
+
+      function setupRound(idx) {
+        clearInterval(state.timerInterval);
+        state.currentRoundIdx = idx;
+        state.roundSubmitted = false;
+        state.roundHintsUsed = 0;
+        state.roundFreeHintsUsed = 0;
+        state.revealedHints = [];
+        state.roundElapsedSec = 0;
+        state.roundStartTime = performance.now();
+
+        const loc = state.gameLocations[idx];
+        const topicObj = TOPICS.find((t) => t.id === loc.topic) || TOPICS[0];
+        const diffObj = DIFFICULTY_META[loc.difficulty] || DIFFICULTY_META.MEDIUM;
+
+        el.hudRoundNum.textContent = idx + 1;
+        el.hudRoundTotal.textContent = state.gameLocations.length;
+        el.hudTopicBadge.textContent = topicObj.name;
+        el.hudDiffBadge.textContent = diffObj.label;
+        el.hudDiffBadge.className = `text-[11px] px-2 py-0.5 rounded-full border font-semibold ${diffObj.cls}`;
+        el.hudFlashWindowPill.classList.remove('hidden');
+
+        if (state.mode === 'LOBBY') {
+          state.lobbyMembers.forEach((m) => {
+            m.locked = false;
+          });
+          renderLobbyLiveStrip();
+        }
+
+        updateHintUI();
+        initOrResetGuessMap();
+        renderCurrentPanorama(loc);
+        updateHeaderBadges();
+
+        el.hudTimer.textContent = formatTimer(state.timeLimitSec);
+        state.timerInterval = setInterval(() => {
+          if (state.roundSubmitted) return;
+          const elapsed = (performance.now() - state.roundStartTime) / 1000;
+          state.roundElapsedSec = elapsed;
+          const remaining = Math.max(0, state.timeLimitSec - elapsed);
+          el.hudTimer.textContent = formatTimer(remaining);
+
+          const isFlashWindow = elapsed < state.timeLimitSec * 0.3;
+          el.hudFlashWindowPill.classList.toggle('opacity-40', !isFlashWindow);
+
+          if (remaining <= 0) {
+            handleRoundTimeout();
+          }
+        }, 100);
+      }
+
+      function handleRoundTimeout() {
+        if (state.roundSubmitted) return;
+        if (!state.guessLatLng) {
+          setGuessPin(0, 0);
+        }
+        submitCurrentGuess(true);
+      }
+
+      function submitCurrentGuess(isTimeout = false) {
+        if (state.roundSubmitted) return;
+        if (!state.guessLatLng) {
+          showToast('先に世界地図上にピンを差してください。', 'warn');
+          return;
+        }
+
+        state.roundSubmitted = true;
+        clearInterval(state.timerInterval);
+
+        const elapsedSec = Math.min(
+          state.timeLimitSec,
+          Math.max(0, (performance.now() - state.roundStartTime) / 1000)
+        );
+        state.roundElapsedSec = elapsedSec;
+
+        const loc = state.gameLocations[state.currentRoundIdx];
+        const rawDistKm = haversineKm(state.guessLatLng.lat, state.guessLatLng.lng, loc.lat, loc.lng);
+
+        const paidHints = Math.max(0, state.roundHintsUsed - state.roundFreeHintsUsed);
+        const multiplier = Math.pow(1.2, paidHints);
+        const finalDistKm = rawDistKm * multiplier;
+
+        const flashThresholdSec = state.timeLimitSec * 0.3;
+        const earnedFlash = !isTimeout && elapsedSec < flashThresholdSec;
+        if (earnedFlash) {
+          state.flashPoints += 1;
+        }
+
+        state.cumulativeDistanceKm += finalDistKm;
+
+        state.roundHistory.push({
+          round: state.currentRoundIdx + 1,
+          location: loc,
+          rawDistKm,
+          finalDistKm,
+          multiplier,
+          hintsUsed: state.roundHintsUsed,
+          freeHintsUsed: state.roundFreeHintsUsed,
+          flashEarned: earnedFlash,
+          elapsedSec
+        });
+
+        if (state.mode === 'LOBBY') {
+          const me = state.lobbyMembers.find((m) => m.id === state.playerId);
+          if (me) {
+            me.cumDist = state.cumulativeDistanceKm;
+            me.flashPts = state.flashPoints;
+            me.locked = true;
+          }
+
+          state.lobbyMembers.forEach((m) => {
+            if (m.id !== state.playerId && !m.locked) {
+              const jitterScale =
+                loc.difficulty === 'EASY' ? 0.18 : loc.difficulty === 'MEDIUM' ? 0.32 : 0.55;
+              const botErr = Math.max(25, rawDistKm * (0.55 + Math.random() * jitterScale * 2.2));
+              m.cumDist = (m.cumDist || 0) + botErr;
+              if (Math.random() < 0.35) m.flashPts = (m.flashPts || 0) + 1;
+              m.locked = true;
+            }
+          });
+
+          persistAndBroadcastLobby();
+          if (lobbyChannel) {
+            lobbyChannel.postMessage({
+              type: 'PLAYER_LOCKED',
+              passcode: state.passcode,
+              senderId: state.playerId,
+              playerId: state.playerId,
+              cumDist: state.cumulativeDistanceKm
+            });
+          }
+          renderLobbyLiveStrip();
+        }
+
+        updateHeaderBadges();
+        drawRoundResultOnMap(loc);
+        showRoundResultModal(loc, rawDistKm, finalDistKm, multiplier, earnedFlash, elapsedSec, flashThresholdSec);
+      }
+
+      function showRoundResultModal(loc, rawDistKm, finalDistKm, multiplier, earnedFlash, elapsedSec, flashThresholdSec) {
+        const topicObj = TOPICS.find((t) => t.id === loc.topic) || TOPICS[0];
+        const diffObj = DIFFICULTY_META[loc.difficulty] || DIFFICULTY_META.MEDIUM;
+
+        el.resRoundNum.textContent = state.currentRoundIdx + 1;
+        el.resLocationTitle.textContent = loc.name;
+        el.resLocationSub.textContent = `${loc.country}（${loc.continent}） • ${topicObj.name} • ${diffObj.label}`;
+        el.resRoundDist.textContent = formatKm(finalDistKm);
+        el.resMultNote.innerHTML = `元距離: ${formatKm(rawDistKm)} (倍率 ${multiplier.toFixed(2)}x / ヒント${state.roundHintsUsed}回) • 累計: <span class="text-emerald-400 font-bold">${formatKm(state.cumulativeDistanceKm)}</span>`;
+
+        if (earnedFlash) {
+          el.resFlashStatus.textContent = '⚡ +1 フラッシュポイント獲得！';
+          el.resFlashStatus.className = 'text-sm font-extrabold text-amber-300 mt-1';
+        } else {
+          el.resFlashStatus.textContent = '対象外（30%枠外または時間切れ）';
+          el.resFlashStatus.className = 'text-sm font-bold text-slate-300 mt-1';
+        }
+        el.resFlashDetail.textContent = `解答時間: ${elapsedSec.toFixed(1)}s / 基準: ${flashThresholdSec.toFixed(1)}s未満 (保有PT: ${state.flashPoints})`;
+        el.resLocationDesc.textContent = loc.description;
+
+        if (state.mode === 'LOBBY' && state.lobbyMembers.length > 0) {
+          el.resStandingsWrap.classList.remove('hidden');
+          const sorted = [...state.lobbyMembers].sort((a, b) => a.cumDist - b.cumDist);
+          el.resStandingsList.innerHTML = sorted
+            .map(
+              (m, idx) => `
+              <div class="px-3 py-2 rounded-xl bg-surface-950 border ${
+                m.id === state.playerId ? 'border-accent-500/60' : 'border-surface-800'
+              } flex items-center justify-between text-xs">
+                <div class="flex items-center gap-2">
+                  <span class="font-extrabold ${idx === 0 ? 'text-amber-300' : 'text-slate-400'}">#${idx + 1}</span>
+                  <span class="font-bold text-white">${escapeHtml(m.name)}</span>
+                  ${m.id === state.playerId ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-accent-500/20 text-accent-300">あなた</span>' : ''}
+                </div>
+                <div class="flex items-center gap-3 tabular-nums">
+                  <span class="text-amber-300 font-semibold">⚡${m.flashPts || 0}</span>
+                  <strong class="text-emerald-400">${formatKm(m.cumDist || 0)}</strong>
+                </div>
+              </div>
+            `
+            )
+            .join('');
+        } else {
+          el.resStandingsWrap.classList.add('hidden');
+        }
+
+        const isLastRound = state.currentRoundIdx >= state.gameLocations.length - 1;
+        el.btnNextRound.textContent = isLastRound ? '最終結果を見る 🏆' : '次のラウンドへ →';
+
+        el.btnReopenRes.classList.add('hidden');
+        el.roundResultModal.classList.remove('hidden');
+      }
+
+      function renderLobbyLiveStrip() {
+        if (state.mode !== 'LOBBY') return;
+        const lockedCount = state.lobbyMembers.filter((m) => m.locked).length;
+        el.lobbyLockedCount.textContent = `${lockedCount} / ${state.lobbyMembers.length}人 確定済み`;
+        el.lobbyLivePlayers.innerHTML = state.lobbyMembers
+          .map(
+            (m) => `
+            <span class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+              m.locked
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                : 'bg-surface-900 border-surface-700 text-slate-300'
+            }">
+              ${escapeHtml(m.name)}: ${m.locked ? '確定 ✓' : '推理中...'}
+            </span>
+          `
+          )
+          .join('');
+      }
+
+      function showFinalResults() {
+        clearInterval(state.timerInterval);
+        el.roundResultModal.classList.add('hidden');
+        el.btnReopenRes.classList.add('hidden');
+        el.viewGame.classList.add('hidden');
+        el.viewFinal.classList.remove('hidden');
+
+        let participants = [];
+        if (state.mode === 'LOBBY' && state.lobbyMembers.length > 0) {
+          participants = [...state.lobbyMembers]
+            .map((m) => ({
+              id: m.id,
+              name: m.name,
+              cumDist: m.id === state.playerId ? state.cumulativeDistanceKm : (m.cumDist || 0),
+              flashPts: m.id === state.playerId ? state.flashPoints : (m.flashPts || 0)
+            }))
+            .sort((a, b) => a.cumDist - b.cumDist);
+        } else {
+          participants = [
+            {
+              id: state.playerId,
+              name: state.playerName,
+              cumDist: state.cumulativeDistanceKm,
+              flashPts: state.flashPoints
+            }
+          ];
+        }
+
+        const winner = participants[0];
+        el.finalWinnerTitle.textContent =
+          state.mode === 'LOBBY' ? `優勝: ${winner.name}` : `プラクティス完了 — ${winner.name}`;
+        el.finalWinnerSub.textContent = `累計誤差距離: ${formatKm(winner.cumDist)} • フラッシュPT: ${winner.flashPts} PT`;
+
+        el.finalLeaderboard.innerHTML = participants
+          .map(
+            (p, i) => `
+            <div class="p-3.5 rounded-xl bg-surface-950 border ${
+              i === 0 ? 'border-amber-400/50' : 'border-surface-800'
+            } flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <span class="w-7 h-7 rounded-lg flex items-center justify-center font-extrabold text-xs ${
+                  i === 0 ? 'bg-amber-400 text-slate-950' : 'bg-surface-800 text-slate-300'
+                }">${i + 1}</span>
+                <div>
+                  <div class="font-bold text-sm text-white">${escapeHtml(p.name)}</div>
+                  <div class="text-[11px] text-amber-300">⚡ フラッシュPT: ${p.flashPts}</div>
+                </div>
+              </div>
+              <div class="text-right tabular-nums">
+                <div class="text-xs text-slate-400">累計誤差</div>
+                <div class="text-base font-extrabold text-emerald-400">${formatKm(p.cumDist)}</div>
+              </div>
+            </div>
+          `
+          )
+          .join('');
+
+        const rows = state.roundHistory
+          .map(
+            (h) => `
+            <tr class="border-b border-surface-800/80 text-xs">
+              <td class="py-2.5 px-2 font-bold text-slate-300">R${h.round}</td>
+              <td class="py-2.5 px-2 text-white font-semibold">${escapeHtml(h.location.name)}<br/><span class="text-[11px] text-slate-400">${h.location.country}</span></td>
+              <td class="py-2.5 px-2 tabular-nums text-sky-300 font-bold">${formatKm(h.finalDistKm)}</td>
+              <td class="py-2.5 px-2 tabular-nums text-slate-300">${h.multiplier.toFixed(2)}x (${h.hintsUsed}回)</td>
+              <td class="py-2.5 px-2 text-amber-300 font-bold">${h.flashEarned ? '⚡ +1' : '—'}</td>
+            </tr>
+          `
+          )
+          .join('');
+
+        el.finalRoundHistory.innerHTML = `
+          <table class="w-full text-left border-collapse min-w-[460px]">
+            <thead>
+              <tr class="border-b border-surface-700 text-[11px] text-slate-400">
+                <th class="py-2 px-2">回</th>
+                <th class="py-2 px-2">ロケーション</th>
+                <th class="py-2 px-2">確定誤差</th>
+                <th class="py-2 px-2">倍率/ヒント</th>
+                <th class="py-2 px-2">フラッシュ</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      }
+
+      // -----------------------------------------------------------
+      // 10. EVENT LISTENERS & INITIALIZATION
+      // -----------------------------------------------------------
+      function bindEvents() {
+        el.btnHomeLogo.addEventListener('click', () => {
+          clearInterval(state.timerInterval);
+          el.viewGame.classList.add('hidden');
+          el.viewFinal.classList.add('hidden');
+          el.roundResultModal.classList.add('hidden');
+          el.btnReopenRes.classList.add('hidden');
+          el.viewSetup.classList.remove('hidden');
+          updateHeaderBadges();
+        });
+
+        el.btnBackLobby.addEventListener('click', () => {
+          clearInterval(state.timerInterval);
+          el.viewGame.classList.add('hidden');
+          el.viewFinal.classList.add('hidden');
+          el.roundResultModal.classList.add('hidden');
+          el.btnReopenRes.classList.add('hidden');
+          el.viewSetup.classList.remove('hidden');
+          updateHeaderBadges();
+          showToast('ロビー画面に戻りました。', 'info');
+        });
+
+        el.inputPlayerName.addEventListener('change', () => {
+          state.playerName = (el.inputPlayerName.value || 'Explorer_JP').trim() || 'Explorer_JP';
+          if (state.mode === 'LOBBY') {
+            const me = state.lobbyMembers.find((m) => m.id === state.playerId);
+            if (me) me.name = state.playerName;
+            persistAndBroadcastLobby();
+            renderLobbyMembers();
+          }
+        });
+
+        el.modeBtnPractice.addEventListener('click', () => setMode('PRACTICE'));
+        el.modeBtnLobby.addEventListener('click', () => setMode('LOBBY'));
+
+        el.btnGenCode.addEventListener('click', () => {
+          state.passcode = generate8DigitCode();
+          el.lobbyPasscodeInput.value = state.passcode;
+          initLobbyMembers();
+          showToast(`新しい8桁パスコード ${state.passcode} を発行しました`, 'success');
+        });
+
+        el.btnCopyCode.addEventListener('click', () => {
+          const code = el.lobbyPasscodeInput.value.trim();
+          const temp = document.createElement('textarea');
+          temp.value = code;
+          document.body.appendChild(temp);
+          temp.select();
+          try {
+            document.execCommand('copy');
+            showToast(`パスコード ${code} をコピーしました`, 'success');
+          } catch (_) {
+            showToast('コピーに失敗しました', 'warn');
+          }
+          temp.remove();
+        });
+
+        el.btnJoinCode.addEventListener('click', () => {
+          const code = el.lobbyPasscodeInput.value.replace(/\D/g, '').slice(0, 8);
+          if (code.length !== 8) {
+            showToast('8桁の数字パスコードを入力してください。', 'warn');
+            return;
+          }
+          state.passcode = code;
+          el.lobbyPasscodeInput.value = code;
+          initLobbyMembers();
+          showToast(`ロビー ${code} に参加・同期しました`, 'info');
+        });
+
+        el.btnAddBot.addEventListener('click', () => {
+          if (state.lobbyMembers.length >= 4) {
+            showToast('カスタムロビーは最大4人までです。', 'warn');
+            return;
+          }
+          const botNames = ['GeoMaster_AI', 'AtlasRunner', 'CompassKid', 'TerraScout'];
+          const usedNames = new Set(state.lobbyMembers.map((m) => m.name));
+          const candidate = botNames.find((n) => !usedNames.has(n)) || `Player_${state.lobbyMembers.length + 1}`;
+          state.lobbyMembers.push({
+            id: 'bot_' + Math.random().toString(36).slice(2, 7),
+            name: candidate,
+            isHost: false,
+            isBot: true,
+            cumDist: 0,
+            flashPts: 0,
+            locked: false
+          });
+          persistAndBroadcastLobby();
+          renderLobbyMembers();
+          showToast(`${candidate} がロビーに参加しました`, 'success');
+        });
+
+        const triggerCustomStart = () => {
+          const locs = buildRoundLocations(state.roundsCount);
+          const cfg = {
+            topic: state.selectedTopic,
+            difficulty: state.selectedDifficulty,
+            roundsCount: state.roundsCount,
+            timeLimitSec: state.timeLimitSec
+          };
+          if (lobbyChannel) {
+            lobbyChannel.postMessage({
+              type: 'GAME_START',
+              passcode: state.passcode,
+              senderId: state.playerId,
+              config: cfg,
+              locationIds: locs.map((l) => l.id)
+            });
+          }
+          startGameSession(cfg, locs.map((l) => l.id));
+        };
+
+        el.btnStartWithMembers.addEventListener('click', triggerCustomStart);
+        el.btnStartGame.addEventListener('click', () => {
+          if (state.mode === 'LOBBY') {
+            triggerCustomStart();
+          } else {
+            startGameSession();
+          }
+        });
+
+        el.difficultyPills.forEach((pill) => {
+          pill.addEventListener('click', () => {
+            state.selectedDifficulty = pill.getAttribute('data-diff');
+            el.difficultyPills.forEach((p) => {
+              const active = p === pill;
+              p.className = `diff-pill px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                active
+                  ? 'bg-accent-500 text-slate-950'
+                  : 'bg-surface-850 text-slate-300 hover:bg-surface-700 border border-surface-700'
+              }`;
+            });
+            updatePoolCount();
+          });
+        });
+
+        el.roundsSelector.querySelectorAll('.round-opt').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.roundsCount = Number(btn.getAttribute('data-rounds'));
+            el.roundsSelector.querySelectorAll('.round-opt').forEach((b) => {
+              const active = b === btn;
+              b.className = `round-opt py-2.5 rounded-xl text-xs font-bold border transition ${
+                active
+                  ? 'bg-accent-500 text-slate-950 border-accent-400'
+                  : 'bg-surface-850 text-slate-300 border-surface-700 hover:border-accent-400'
+              }`;
+            });
+          });
+        });
+
+        el.timerSelector.querySelectorAll('.timer-opt').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.timeLimitSec = Number(btn.getAttribute('data-seconds'));
+            el.timerSelector.querySelectorAll('.timer-opt').forEach((b) => {
+              const active = b === btn;
+              b.className = `timer-opt py-2.5 rounded-xl text-xs font-bold border transition ${
+                active
+                  ? 'bg-accent-500 text-slate-950 border-accent-400'
+                  : 'bg-surface-850 text-slate-300 border-surface-700 hover:border-accent-400'
+              }`;
+            });
+          });
+        });
+
+        // Map expand/collapse controls
+        el.btnToggleMapSize.addEventListener('click', () => {
+          state.mapCollapsed = false;
+          state.mapExpanded = !state.mapExpanded;
+          applyMapDockLayout();
+        });
+
+        el.btnCollapseMap.addEventListener('click', () => {
+          state.mapCollapsed = true;
+          applyMapDockLayout();
+        });
+
+        el.btnExpandMapFloating.addEventListener('click', () => {
+          state.mapCollapsed = false;
+          applyMapDockLayout();
+        });
+
+        // Panorama view switcher & controls
+        el.btnView360.addEventListener('click', () => {
+          state.panoViewMode = '360';
+          el.btnView360.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-accent-500 text-slate-950 transition';
+          el.btnViewPhoto.className = 'px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition';
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc) renderCurrentPanorama(loc);
+        });
+
+        el.btnViewPhoto.addEventListener('click', () => {
+          state.panoViewMode = 'PHOTO';
+          el.btnViewPhoto.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-accent-500 text-slate-950 transition';
+          el.btnView360.className = 'px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition';
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc) renderCurrentPanorama(loc);
+        });
+
+        el.btnZoomIn.addEventListener('click', () => {
+          state.panoZoom = Math.min(2.6, state.panoZoom + 0.2);
+          updateYawLabel();
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc && !state.usingRealMapillary) drawCanvasPanorama(loc);
+        });
+
+        el.btnZoomOut.addEventListener('click', () => {
+          state.panoZoom = Math.max(0.8, state.panoZoom - 0.2);
+          updateYawLabel();
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc && !state.usingRealMapillary) drawCanvasPanorama(loc);
+        });
+
+        el.btnResetView.addEventListener('click', () => {
+          state.panoYaw = 0;
+          state.panoPitch = 0;
+          state.panoZoom = 1;
+          updateYawLabel();
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc && !state.usingRealMapillary) drawCanvasPanorama(loc);
+        });
+
+        el.btnZoomOut.addEventListener('click', () => {
+          if (state.usingRealStreetView && state.gsvPanorama) {
+            state.gsvPanorama.setZoom(Math.max(0, (state.gsvPanorama.getZoom() || 1) - 0.5));
+            return;
+          }
+          state.panoZoom = Math.max(0.8, state.panoZoom - 0.2);
+          updateYawLabel();
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc) drawCanvasPanorama(loc);
+        });
+
+        el.btnResetView.addEventListener('click', () => {
+          if (state.usingRealStreetView && state.gsvPanorama) {
+            state.gsvPanorama.setPov({ heading: 0, pitch: 0 });
+            state.gsvPanorama.setZoom(state.panoViewMode === '360' ? 1 : 0.35);
+            return;
+          }
+          state.panoYaw = 0;
+          state.panoPitch = 0;
+          state.panoZoom = 1;
+          updateYawLabel();
+          const loc = state.gameLocations[state.currentRoundIdx];
+          if (loc) drawCanvasPanorama(loc);
+        });
+
+        el.btnFullscreenPano.addEventListener('click', () => {
+          if (!document.fullscreenElement) {
+            el.panoStage.requestFullscreen?.().catch(() => {});
+          } else {
+            document.exitFullscreen?.().catch(() => {});
+          }
+        });
+
+        // Hint & Guess controls
+        el.btnUseHint.addEventListener('click', handleUseHint);
+
+        el.btnClearPin.addEventListener('click', () => {
+          if (state.roundSubmitted) return;
+          if (leafletGuessMarker && leafletMap) {
+            leafletMap.removeLayer(leafletGuessMarker);
+            leafletGuessMarker = null;
+          }
+          state.guessLatLng = null;
+          el.btnSubmitGuess.disabled = true;
+          el.guessCoordReadout.textContent = 'タップ/クリックでピン・2本指ピンチで拡大縮小';
+          renderFallbackWorldMapCanvas();
+        });
+
+        el.btnSubmitGuess.addEventListener('click', () => submitCurrentGuess(false));
+
+        // Round result modal controls
+        el.btnCloseResPeek.addEventListener('click', () => {
+          el.roundResultModal.classList.add('hidden');
+          el.btnReopenRes.classList.remove('hidden');
+          setTimeout(() => {
+            if (leafletMap) {
+              leafletMap.invalidateSize();
+            } else {
+              renderFallbackWorldMapCanvas();
+            }
+          }, 60);
+        });
+
+        el.btnReopenRes.addEventListener('click', () => {
+        // Mapillary token modal (free tier • optional)
+        const openApiModal = () => {
+          el.inputGmapsKey.value = state.mapillaryToken;
+          el.apiModal.classList.remove('hidden');
+        };
+        el.btnOpenApiModal.addEventListener('click', openApiModal);
+        el.btnBannerApiKey.addEventListener('click', openApiModal);
+
+        el.btnCloseApiModal.addEventListener('click', () => el.apiModal.classList.add('hidden'));
+        el.btnSaveGmapsKey.addEventListener('click', () => {
+          state.mapillaryToken = el.inputGmapsKey.value.trim();
+          localStorage.setItem(STORAGE_KEY_GMAPS, state.mapillaryToken);
+          refreshApiBadge();
+          el.apiModal.classList.add('hidden');
+          showToast(
+            state.mapillaryToken
+              ? 'Mapillaryトークンを保存しました（無料Graph API連携）'
+              : 'Mapillaryトークンをクリアしました',
+            'success'
+          );
+          if (!el.viewGame.classList.contains('hidden')) {
+            const loc = state.gameLocations[state.currentRoundIdx];
+            if (loc) renderCurrentPanorama(loc);
+          }
+        });
+        el.btnClearGmapsKey.addEventListener('click', () => {
+          state.mapillaryToken = '';
+          state.usingRealMapillary = false;
+          el.inputGmapsKey.value = '';
+          localStorage.removeItem(STORAGE_KEY_GMAPS);
+          refreshApiBadge();
+          el.apiModal.classList.add('hidden');
+          showToast('無料内蔵360°ビューに切り替えました', 'info');
+          if (!el.viewGame.classList.contains('hidden')) {
+            const loc = state.gameLocations[state.currentRoundIdx];
+            if (loc) renderCurrentPanorama(loc);
+          }
+        });
+
+        window.addEventListener('resize', () => {
+          if (!el.viewGame.classList.contains('hidden')) {
+            const loc = state.gameLocations[state.currentRoundIdx];
+            if (loc && !state.usingRealMapillary) drawCanvasPanorama(loc);
+            if (state.mapillaryViewer && state.usingRealMapillary) state.mapillaryViewer.resize();
+            if (leafletMap) {
+              leafletMap.invalidateSize();
+            } else {
+              renderFallbackWorldMapCanvas();
+            }
+          }
+        });
+      }
+
+      function refreshApiBadge() {
+        const connected = Boolean(state.mapillaryToken);
+        el.apiStatusLabel.textContent = connected ? 'Mapillary 連携中' : 'Mapillaryトークン設定';
+        el.gmapsSetupBanner.classList.toggle('hidden', connected);
+      }
+
+      // Boot
+      renderTopics();
+      updatePoolCount();
+      refreshApiBadge();
+      bindEvents();
+    })();
+  </script>
+</body>
+</html>
